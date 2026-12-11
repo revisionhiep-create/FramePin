@@ -1,283 +1,133 @@
-# ExcaliApp - Excalidraw Desktop Editor
+# FramePin
 
-A free, open-source desktop application for managing and editing local Excalidraw files. Built with Tauri for a native desktop experience while maintaining the familiar Excalidraw interface. See [中文说明](README-zh.md) for Chinese users.
+A portable, local-first storyboard sketching and visual annotation desktop app for Windows 11, designed to feed structured spatial feedback directly to AI coding and creative agents.
 
-![excaliapp](docs/images/excaliapp.jpg)
+Built with **Tauri 2.x (Rust)** + **React 19** + **TypeScript** + **Tailwind CSS** + **Zustand** + **Excalidraw** (forked from [`tyrchen/excaliapp`](https://github.com/tyrchen/excaliapp)).
+
+---
+
+## Core Workflow
+
+1. **Pick or link a Project:** Use built-in portable projects inside `FramePin_data/projects/` (defaults to `Scratchpad`), or link any external workspace folder (e.g., your project's `storyboards/` folder).
+2. **Sketch or import frames:**
+   - Create fixed-size blank slides (`16:9` 1920×1080, `9:16` 1080×1920, `1:1` 1080×1080, or custom size).
+   - Paste screenshots directly as new slides with **`Ctrl+Shift+V`** (or click **Paste**), or drag-and-drop `.png` / `.jpg` / `.jpeg` / `.webp` files from Windows Explorer.
+   - Sketch over or alongside frames using Excalidraw's full drawing toolset.
+3. **Annotate with Pins & Bounding Boxes:**
+   - **Right-click** on the canvas to drop a numbered coordinate **Pin** (`#1`).
+   - **Right-drag** (`>= 5px`) to draw a numbered **Bounding Box** (`#2`).
+   - Hold **`Shift + Right-click`** to pass through to Excalidraw's native context menu.
+4. **Export & Copy for AI:**
+   - Click **Copy All**, **Copy Slide**, or **Copy & Clear**.
+   - FramePin flushes your active strokes and `session.json` to disk, renders artboard-cropped PNG snapshots into `<project>\.exports\` (with optional high-contrast `#1` / `#2` markers burned onto `<slide>_pins.png`), and copies one clean, agent-ready prompt block to your clipboard.
+
+---
 
 ## Features
 
-- 📁 **Local File Management**: Browse and organize your Excalidraw files directly from your filesystem
-- 🎨 **Full Excalidraw Editor**: Complete drawing and diagramming capabilities with the official Excalidraw editor
-- 💾 **Auto-Save**: Never lose your work with automatic saving every 30 seconds
-- 📑 **Tab System**: Open multiple files as tabs for quick switching between drawings
-- 🎯 **Presentation Mode**: Present your drawings with a built-in laser pointer (F5)
-- 🌲 **Tree View Navigation**: Hierarchical file browser for better organization
-- 🎭 **Native Menus**: Platform-specific menus with keyboard shortcuts (toggleable)
-- 🌓 **Theme Support**: Light, dark, and system theme options with full dark mode UI
-- 🖥️ **Chromeless Mode**: Hide title bar and menus for a distraction-free experience
-- 🔒 **Security First**: Path validation and content sanitization for safe file operations
+- **100% Portable Windows Data (`FramePin_data/`):** Stores `config.json` and `projects/` right next to `FramePin.exe` (never writes core app state to `%APPDATA%` or `localStorage`).
+- **Linked Workspace Folders & Two-Way Sync:** Point a project at any local folder; external renders dropped in are discovered automatically, and overwritten images hot-reload behind your existing pins and strokes.
+- **Flexible Dockable Workspace:** Move **Slides** and **Comments** to Left, Right, Stacked (with vertical splitter), or Collapsed rails; all panel sizes, window bounds (monitor-validated), and Always-on-Top state persist in `config.json`.
+- **Fixed-Resolution Artboards:** Darkened outer matte around `(0, 0, width, height)`, lazy strokes-only `.excalidraw` sidecars (never embeds base64 images), **Onion Skin** (20% previous slide overlay), **Bg Dim** (`0–80%`), **Fit Frame (`Ctrl+0`)**, and a visual-only **Dark/Light** blank artboard toggle (exports clean white paper for AI agents).
+- **Drawing Tablet & Screen Tablet Ready:** Full stylus pressure support, `touch-action: none`, optional **Pin Mode** toggle (pen-tap pinning without right-click), and **Palm Reject** (`Touch = Pan/Zoom` while stylus continues drawing).
+- **Rich Comments HUD:**
+  - `This (N)` / `All (M)` scope toggle, live `XY` cursor coordinate readout, and `Burn` pins toggle (default ON).
+  - Per-slide include/exclude checkboxes in the Slides Gallery and per-slide general context notes.
+  - **`Go`** button on every comment card to jump slides, focus the viewport, and pulse-highlight the marker.
+  - Drag pins to reposition, drag box corners to resize, inline edit, renumber on delete, and recover cleared comments anytime with a persistent **`Undo Clear`** button.
 
-## Installation
+---
 
-### Download Pre-built Binaries
+## Portable Data Layout
 
-Download the latest version from the [Releases page](https://github.com/tyrchen/excaliapp/releases/latest).
-
-- **macOS Apple Silicon**: download `ExcaliApp-<version>-macos-arm64.dmg`, open it, then drag ExcaliApp into Applications.
-- **Linux x86_64**: download `ExcaliApp-<version>-linux-x86_64.AppImage`, make it executable, then run it:
-
-```bash
-chmod +x ExcaliApp-*-linux-x86_64.AppImage
-./ExcaliApp-*-linux-x86_64.AppImage
+```text
+FramePin.exe
+FramePin_data/
+├── config.json
+└── projects/
+    └── Scratchpad/
+        ├── session.json
+        ├── 01_slide.excalidraw
+        └── .exports/                  # Excluded from slide gallery
+            ├── thumbs/
+            │   └── 01_slide.thumb.png
+            ├── 01_slide.png           # Clean artboard + strokes
+            └── 01_slide_pins.png      # With burned-in #1/#2 markers
 ```
 
-macOS builds currently target Apple Silicon only.
+For **Linked External Projects**, `session.json` and `.exports/` live directly inside the linked folder.
 
-### Build from Source
+### Example Clipboard Output
 
-#### Prerequisites
+```text
+FramePin Project: YouTube-Video-Studio (2 slides, 3 comments)
 
-- [Node.js](https://nodejs.org/) 24
-- [Rust](https://www.rust-lang.org/) (latest stable)
-- macOS on Apple Silicon
-- Xcode Command Line Tools
+=== Slide 1: 01_intro (1920x1080) ===
+Image: C:\Users\revis\art\YouTube-Video-Studio\storyboards\.exports\01_intro_pins.png
+Note: Beat 1 — mascot slides in from left, 1.5s
 
-#### Build Steps
+#1 [PIN] x=420, y=310 (21.9%, 28.7%)
+Mascot enters here, snappy ease-out
 
-```bash
-# Clone the repository
-git clone https://github.com/tyrchen/excaliapp.git
-cd excaliapp
+#2 [BOX] x=980..1540, y=200..640 (51.0%..80.2%, 18.5%..59.3%)
+Place feature card here, fade in 0.3s after #1
+```
 
-# Install dependencies
-npm ci
+---
 
-# Development mode with hot reload
+## Shortcuts & Controls
+
+| Action | Shortcut / Gesture |
+| --- | --- |
+| Drop numbered Pin | `Right-click` on canvas (or tap in **Pin Mode**) |
+| Draw numbered Bounding Box | `Right-drag` on canvas (`>= 5px`) |
+| Excalidraw native context menu | `Shift + Right-click` |
+| Cancel active box drag / close popover | `Escape` |
+| Paste clipboard image as new slide | `Ctrl + Shift + V` |
+| Paste onto active Excalidraw canvas | `Ctrl + V` |
+| Save active slide immediately | `Ctrl + S` |
+| Fit artboard frame in view | `Ctrl + 0` |
+| Previous / Next slide | `PageUp` / `PageDown` |
+
+---
+
+## Development & Building
+
+### Prerequisites
+- [Node.js](https://nodejs.org/) 22+
+- [Rust](https://www.rust-lang.org/) (stable MSVC toolchain on Windows)
+- Windows 11 with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11)
+
+### Commands
+
+```powershell
+# Install frontend dependencies
+npm install
+
+# Run in development mode (uses <repo>\FramePin_data\)
 npm run tauri dev
 
-# Build for production
-npm run tauri build
+# Run Rust unit tests
+cargo test --manifest-path src-tauri/Cargo.toml
+
+# Run TypeScript check and Vitest unit tests
+npm run typecheck
+npm run test:run
+
+# Build portable standalone Windows executable (no installer)
+npm run tauri -- build --no-bundle
 ```
 
-The built application will be in `src-tauri/target/release/bundle/`
+The standalone executable is written to:
+`src-tauri/target/release/FramePin.exe`
 
-## Usage
-
-### Getting Started
-
-1. **Launch the Application**: Open ExcaliApp from your applications folder or run the executable
-
-2. **Select a Directory**:
-   - On first launch, you'll be prompted to select a folder containing your Excalidraw files
-   - The app remembers your last selected directory for future sessions
-   - Use `File > Open Directory` (Ctrl/Cmd+O) to change directories anytime
-
-3. **Create or Edit Files**:
-   - Click "New File" or use `File > New File` (Ctrl/Cmd+N) to create a new drawing
-   - Click any file in the sidebar to open it as a tab
-   - Your changes are automatically saved every 30 seconds
-
-4. **Navigate Between Files**:
-   - Use the tree view sidebar to browse your file structure
-   - Open files appear as tabs above the editor
-   - Click tabs or use Ctrl+Tab to switch between open drawings
-
-5. **Present Your Drawings**:
-   - Press F5 to enter presentation mode
-   - All editing UI is hidden, leaving only your drawing and tabs
-   - A laser pointer follows your cursor for highlighting content
-   - Press Escape or F5 again to exit
-
-### Keyboard Shortcuts
-
-| Action                    | macOS            |
-| ------------------------- | ---------------- |
-| New File                  | Cmd+N            |
-| Open Directory            | Cmd+O            |
-| Save                      | Cmd+S            |
-| Save As                   | Cmd+Shift+S      |
-| Toggle Sidebar            | Cmd+B            |
-| Close Tab                 | Cmd+W            |
-| Next Tab                  | Cmd+Tab          |
-| Previous Tab              | Cmd+Shift+Tab    |
-| Presentation Mode         | F5               |
-| Exit Presentation         | Escape           |
-| Toggle Title Bar & Menu   | Cmd+Shift+D      |
-| Quit                      | Cmd+Q            |
-
-### File Operations
-
-- **Create**: Click "New File" button or use menu/shortcut
-- **Rename**: Right-click on a file and select "Rename"
-- **Delete**: Right-click on a file and select "Delete"
-- **Auto-save**: Files are automatically saved every 30 seconds and when switching between files
-
-### Presentation Mode
-
-ExcaliApp includes a presentation mode designed for teaching and presenting diagrams:
-
-- **Enter**: Press **F5** to activate presentation mode
-- **Laser Pointer**: A red laser pointer dot follows your cursor with a fading trail, perfect for highlighting elements during presentations
-- **Tab Navigation**: Tabs remain visible so you can switch between drawings during your presentation
-- **Clean UI**: All editing toolbars, sidebar, and menus are hidden for a distraction-free view
-- **Exit**: Press **Escape** or **F5** again to return to editing
-
-### Chromeless Mode
-
-For tiling window managers (Hyprland, i3, Sway) or users who prefer a minimal UI:
-
-- Press **Cmd+Shift+D** to toggle the title bar and native menus
-- This preference persists across sessions
-- All functionality remains accessible via keyboard shortcuts
-
-## Architecture
-
-### High-Level Architecture
-
-```mermaid
-graph TB
-    subgraph "Frontend (Web Technologies)"
-        UI[React UI]
-        EX[Excalidraw Editor]
-        SM[State Management]
-        UI --> EX
-        UI --> SM
-    end
-
-    subgraph "Tauri Bridge"
-        IPC[IPC Commands]
-        EV[Event System]
-    end
-
-    subgraph "Backend (Rust)"
-        FM[File Manager]
-        SEC[Security Layer]
-        PREF[Preferences Store]
-        MENU[Native Menu]
-        FS[File System]
-        FM --> SEC
-        FM --> FS
-    end
-
-    UI <--> IPC
-    SM <--> IPC
-    IPC <--> FM
-    IPC <--> PREF
-    EV --> UI
-    FS --> EV
-    MENU --> IPC
-```
-
-### Component Interaction Flow
-
-```mermaid
-sequenceDiagram
-    participant User
-    participant UI as React UI
-    participant IPC as Tauri IPC
-    participant Rust as Rust Backend
-    participant FS as File System
-
-    User->>UI: Select file from sidebar
-    UI->>IPC: invoke('read_file', {path})
-    IPC->>Rust: read_file command
-    Rust->>Rust: Validate path security
-    Rust->>FS: Read file content
-    FS-->>Rust: File data
-    Rust->>Rust: Validate JSON content
-    Rust-->>IPC: Return content
-    IPC-->>UI: File content
-    UI->>UI: Load in Excalidraw editor
-
-    User->>UI: Edit drawing
-    UI->>UI: Auto-save timer (30s)
-    UI->>IPC: invoke('save_file', {path, content})
-    IPC->>Rust: save_file command
-    Rust->>Rust: Validate path & content
-    Rust->>FS: Write file
-    FS-->>Rust: Success
-    Rust-->>IPC: Success response
-    IPC-->>UI: Save confirmed
-    UI->>UI: Update status
-```
-
-### Technology Stack
-
-- **Desktop Framework**: [Tauri 2.x](https://tauri.app/) - Rust-based framework for building native desktop apps
-- **Frontend Framework**: [React 19](https://react.dev/) with TypeScript
-- **Drawing Engine**: [@excalidraw/excalidraw](https://github.com/excalidraw/excalidraw)
-- **Build Tool**: [Vite](https://vitejs.dev/)
-- **UI Components**: [shadcn/ui](https://ui.shadcn.com/) with [Tailwind CSS](https://tailwindcss.com/)
-- **State Management**: [Zustand](https://github.com/pmndrs/zustand) with persistent preferences
-
-### Security Features
-
-- **Path Traversal Protection**: All file paths are validated and canonicalized
-- **File Type Validation**: Only `.excalidraw` files can be read/written
-- **Content Validation**: JSON structure is validated before saving
-- **Sandboxed File Access**: Tauri's security model restricts file system access
-
-## Development
-
-### Project Structure
-
-```
-excaliapp/
-├── src/                    # React frontend
-│   ├── components/         # React components
-│   │   ├── Sidebar.tsx    # File browser sidebar
-│   │   ├── TreeView.tsx   # Hierarchical file tree
-│   │   ├── TabBar.tsx     # Tab bar for open files
-│   │   ├── LaserPointer.tsx # Presentation laser pointer
-│   │   └── ExcalidrawEditor.tsx # Editor wrapper
-│   ├── hooks/             # Custom React hooks
-│   ├── lib/               # Utilities
-│   └── App.tsx            # Main application
-├── src-tauri/             # Rust backend
-│   ├── src/
-│   │   ├── main.rs        # Entry point
-│   │   ├── lib.rs         # Core logic & commands
-│   │   ├── menu.rs        # Native menu setup
-│   │   └── security.rs    # Security validations
-│   └── tauri.conf.json    # Tauri configuration
-└── package.json           # Node dependencies
-```
-
-### Available Scripts
-
-```bash
-# Start development server
-npm run dev
-
-# Run Tauri in development mode
-npm run tauri dev
-
-# Build for production
-npm run tauri build
-
-# Type checking
-npm run type-check
-
-# Format code
-npm run format
-```
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## License
-
-MIT License - see [LICENSE](LICENSE) file for details
+---
 
 ## Acknowledgments
 
-- [Excalidraw](https://excalidraw.com/) for the amazing drawing engine
-- [Tauri](https://tauri.app/) for the desktop framework
-- The open-source community for continuous inspiration
+- Forked from [`tyrchen/excaliapp`](https://github.com/tyrchen/excaliapp)
+- Powered by [Excalidraw](https://excalidraw.com/) and [Tauri](https://tauri.app/)
+
+## License
+
+MIT License — see [LICENSE](LICENSE) if present, or upstream repository terms.

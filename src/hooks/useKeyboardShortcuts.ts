@@ -1,157 +1,56 @@
 import { useEffect } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { useStore } from '../store/useStore'
-import { promptForName } from '../lib/namePrompt'
+import { useFramePinStore } from '../store/useFramePinStore'
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName.toLowerCase()
+  return tag === 'input' || tag === 'textarea' || target.isContentEditable
+}
 
 export function useKeyboardShortcuts() {
-  const {
-    toggleSidebar,
-    saveCurrentFile,
-    openTabs,
-    activeFile,
-    loadFile,
-    createNewFile,
-    createNewFolder,
-    togglePresentationMode,
-    closeTab,
-    toggleDecorations,
-  } = useStore()
-
   useEffect(() => {
-    const handleKeyDown = async (e: KeyboardEvent) => {
-      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
-      const modKey = isMac ? e.metaKey : e.ctrlKey
+    const handleKeyDownCapture = (e: KeyboardEvent) => {
+      const modKey = e.ctrlKey || e.metaKey
 
-      // Don't handle any events if clipboard operations are being used
-      // Let Excalidraw handle all clipboard operations natively
-      if (modKey && (e.key === 'c' || e.key === 'v' || e.key === 'x' || e.key === 'a')) {
+      // Ctrl+Shift+V: Paste clipboard image as a new slide (plain Ctrl+V goes to Excalidraw)
+      if (modKey && e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault()
+        e.stopPropagation()
+        void useFramePinStore.getState().pasteSlideFromClipboard()
         return
       }
 
-      // F5: Toggle presentation mode
-      if (e.key === 'F5') {
+      // Ctrl+S: Flush active slide & session.json immediately
+      if (modKey && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        togglePresentationMode()
+        e.stopPropagation()
+        void useFramePinStore.getState().flushActiveSlide().then(() => {
+          useFramePinStore.getState().showToast('Saved slide')
+        })
+        return
       }
 
-      // Escape: Exit presentation mode
-      if (e.key === 'Escape') {
-        const state = useStore.getState()
-        if (state.presentationMode) {
+      // Ctrl+0: Fit artboard frame in viewport
+      if (modKey && !e.shiftKey && e.key === '0') {
+        e.preventDefault()
+        e.stopPropagation()
+        useFramePinStore.getState().requestFitFrame()
+        return
+      }
+
+      // PageUp / PageDown: Step between slides when not editing text
+      if (!isEditableElement(e.target)) {
+        if (e.key === 'PageUp') {
           e.preventDefault()
-          togglePresentationMode()
-        }
-      }
-
-      // Ctrl/Cmd + Shift + D: Toggle decorations
-      if (modKey && e.shiftKey && e.key === 'D') {
-        e.preventDefault()
-        toggleDecorations()
-      }
-
-      // Cmd/Ctrl + B: Toggle sidebar
-      if (modKey && e.key === 'b') {
-        e.preventDefault()
-        toggleSidebar()
-      }
-
-      // Cmd/Ctrl + S: Save current file
-      if (modKey && e.key === 's') {
-        e.preventDefault()
-        await saveCurrentFile()
-      }
-
-      // Cmd/Ctrl + O: Open directory
-      if (modKey && e.key === 'o') {
-        e.preventDefault()
-        const dir = await invoke<string | null>('select_directory')
-        if (dir) {
-          await useStore.getState().loadDirectory(dir)
-        }
-      }
-
-      // Cmd/Ctrl + Shift + N: New folder
-      if (modKey && e.shiftKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault()
-
-        const state = useStore.getState()
-
-        // If no directory is selected, select one first
-        if (!state.currentDirectory) {
-          const dir = await invoke<string | null>('select_directory')
-          if (dir) {
-            await state.loadDirectory(dir)
-          } else {
-            return
-          }
-        }
-
-        const folderName = await promptForName({
-          title: 'Folder name',
-          defaultValue: 'New Folder',
-          confirmLabel: 'Create',
-        })
-        if (!folderName) {
-          return
-        }
-
-        await createNewFolder(folderName)
-      }
-
-      // Cmd/Ctrl + N: New file
-      if (modKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault()
-
-        const state = useStore.getState()
-
-        // If no directory is selected, select one first
-        if (!state.currentDirectory) {
-          const dir = await invoke<string | null>('select_directory')
-          if (dir) {
-            await state.loadDirectory(dir)
-          } else {
-            return
-          }
-        }
-
-        const fileName = await promptForName({
-          title: 'File name',
-          defaultValue: 'Untitled.excalidraw',
-          confirmLabel: 'Create',
-        })
-        if (!fileName) {
-          return
-        }
-
-        await createNewFile(fileName)
-      }
-
-      // Cmd/Ctrl + W: Close current tab
-      if (modKey && e.key === 'w') {
-        e.preventDefault()
-        if (activeFile) {
-          await closeTab(activeFile.path)
-        }
-      }
-
-      // Cmd/Ctrl + Tab / Cmd/Ctrl + Shift + Tab: Switch tabs
-      if (modKey && e.key === 'Tab') {
-        e.preventDefault()
-        if (openTabs.length > 1 && activeFile) {
-          const currentIndex = openTabs.findIndex((f) => f.path === activeFile.path)
-          if (e.shiftKey) {
-            const prevIndex = currentIndex === 0 ? openTabs.length - 1 : currentIndex - 1
-            await loadFile(openTabs[prevIndex])
-          } else {
-            const nextIndex = (currentIndex + 1) % openTabs.length
-            await loadFile(openTabs[nextIndex])
-          }
+          void useFramePinStore.getState().selectAdjacentSlide(-1)
+        } else if (e.key === 'PageDown') {
+          e.preventDefault()
+          void useFramePinStore.getState().selectAdjacentSlide(1)
         }
       }
     }
 
-    // Use non-capturing phase to let Excalidraw handle events first
-    window.addEventListener('keydown', handleKeyDown, false)
-    return () => window.removeEventListener('keydown', handleKeyDown, false)
-  }, [toggleSidebar, saveCurrentFile, openTabs, activeFile, loadFile, createNewFile, createNewFolder, togglePresentationMode, closeTab, toggleDecorations])
+    window.addEventListener('keydown', handleKeyDownCapture, { capture: true })
+    return () => window.removeEventListener('keydown', handleKeyDownCapture, { capture: true })
+  }, [])
 }

@@ -201,13 +201,13 @@ fn create_help_menu<R: Runtime>(
 
     let about = PredefinedMenuItem::about(
         app,
-        Some("About ExcaliApp"),
+        Some("About FramePin"),
         Some(
             AboutMetadataBuilder::new()
                 .version(Some(env!("CARGO_PKG_VERSION").to_string()))
-                .authors(Some(vec!["ExcaliApp Team".to_string()]))
+                .authors(Some(vec!["FramePin Contributors".to_string()]))
                 .comments(Some(
-                    "A native Excalidraw desktop application built with Tauri".to_string(),
+                    "Portable storyboard sketching and visual annotation desktop app".to_string(),
                 ))
                 .build(),
         ),
@@ -303,35 +303,26 @@ pub fn setup_menu_event_handler<R: Runtime>(app: &AppHandle<R>) {
         };
 
         if menu_id.starts_with("recent_dir_") {
-            // Extract the index and get the directory path
-            if let Some(_state) = app_handle.try_state::<AppState>() {
-                // Get preferences to access recent directories
-                let app_handle_clone = app_handle.clone();
-                let menu_id_clone = menu_id.to_string();
-                let command_clone = command.clone();
-
-                tauri::async_runtime::spawn(async move {
-                    // Get preferences from store directly
-                    use tauri_plugin_store::StoreExt;
-                    if let Ok(store) = app_handle_clone.store("preferences.json") {
-                        if let Some(value) = store.get("preferences") {
-                            if let Ok(prefs) =
-                                serde_json::from_value::<crate::Preferences>(value.clone())
-                            {
-                                if let Some(index_str) = menu_id_clone.strip_prefix("recent_dir_") {
-                                    if let Ok(index) = index_str.parse::<usize>() {
-                                        if let Some(dir) = prefs.recent_directories.get(index) {
-                                            let mut command = command_clone;
-                                            command.data =
-                                                Some(serde_json::json!({ "directory": dir }));
-                                            let _ = app_handle_clone.emit("menu-command", command);
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                let maybe_dir = if let Some(index_str) = menu_id.strip_prefix("recent_dir_") {
+                    if let Ok(index) = index_str.parse::<usize>() {
+                        state
+                            .config
+                            .lock()
+                            .ok()
+                            .and_then(|cfg| cfg.recent_projects.get(index).map(|p| p.path.clone()))
+                    } else {
+                        None
                     }
-                });
+                } else {
+                    None
+                };
+
+                if let Some(dir) = maybe_dir {
+                    let mut cmd = command;
+                    cmd.data = Some(serde_json::json!({ "directory": dir }));
+                    let _ = app_handle.emit("menu-command", cmd);
+                }
             }
         } else {
             let _ = app_handle.emit("menu-command", command);
