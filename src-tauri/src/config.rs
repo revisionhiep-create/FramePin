@@ -228,16 +228,19 @@ pub fn ensure_portable_layout(data_dir: &Path) -> Result<PortablePaths, String> 
         save_config(data_dir, &FramePinConfig::default())?;
     }
 
-    let default_project_dir = projects_dir.join("Scratchpad");
-    let has_any_project = fs::read_dir(&projects_dir)
+    let scratchpad_dir = projects_dir.join("Scratchpad");
+    let mut existing_projects: Vec<PathBuf> = fs::read_dir(&projects_dir)
         .map_err(|e| format!("Failed to inspect projects directory: {}", e))?
         .flatten()
-        .any(|entry| entry.path().is_dir());
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    existing_projects.sort();
 
-    if !has_any_project {
-        fs::create_dir_all(&default_project_dir)
+    let default_project_dir = if existing_projects.is_empty() {
+        fs::create_dir_all(&scratchpad_dir)
             .map_err(|e| format!("Failed to create default Scratchpad project: {}", e))?;
-        let session_path = default_project_dir.join("session.json");
+        let session_path = scratchpad_dir.join("session.json");
         if !session_path.exists() {
             let default_session = serde_json::json!({
                 "version": 1,
@@ -249,7 +252,12 @@ pub fn ensure_portable_layout(data_dir: &Path) -> Result<PortablePaths, String> 
             fs::write(&session_path, content)
                 .map_err(|e| format!("Failed to write default session.json: {}", e))?;
         }
-    }
+        scratchpad_dir
+    } else if scratchpad_dir.is_dir() {
+        scratchpad_dir
+    } else {
+        existing_projects[0].clone()
+    };
 
     Ok(PortablePaths {
         data_dir: data_dir.to_path_buf(),
@@ -257,6 +265,15 @@ pub fn ensure_portable_layout(data_dir: &Path) -> Result<PortablePaths, String> 
         projects_dir,
         default_project_dir,
     })
+}
+
+/// Preserves Rust-owned window bounds when saving UI config updates from the frontend.
+pub fn merge_frontend_config(
+    existing: &FramePinConfig,
+    mut incoming: FramePinConfig,
+) -> FramePinConfig {
+    incoming.window = existing.window.clone();
+    incoming
 }
 
 pub fn load_config(data_dir: &Path) -> FramePinConfig {
@@ -458,5 +475,47 @@ mod tests {
             },
             &monitors
         ));
+    }
+
+    #[test]
+    fn merge_frontend_config_preserves_window_bounds() {
+        let mut existing = FramePinConfig::default();
+        existing.window = Some(WindowBounds {
+            x: 240,
+            y: 120,
+            width: 1600,
+            height: 920,
+            maximized: true,
+        });
+
+        let mut incoming = FramePinConfig::default();
+        incoming.window = None;
+        incoming.burn_pins_on_export = false;
+        incoming.layout.slides_collapsed = true;
+
+        let merged = merge_frontend_config(&existing, incoming);
+        assert_eq!(merged.window, existing.window);
+        assert!(!merged.burn_pins_on_export);
+        assert!(merged.layout.slides_collapsed);
+    }
+
+    #[test]
+    fn ensure_portable_layout_uses_existing_project_when_scratchpad_deleted() {
+        let root = std::env::temp_dir().join(format!(
+            "framepin_layout_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let data_dir = root.join("FramePin_data");
+        let custom_project = data_dir.join("projects").join("MyStoryboard");
+        fs::create_dir_all(&custom_project).unwrap();
+
+        let paths = ensure_portable_layout(&data_dir).unwrap();
+        assert!(!data_dir.join("projects").join("Scratchpad").exists());
+        assert_eq!(paths.default_project_dir, custom_project);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -118,25 +118,26 @@ async fn save_app_config(
     state: State<'_, AppState>,
     config: config::FramePinConfig,
 ) -> Result<(), String> {
-    let prev_on_top = {
+    let (prev_on_top, merged) = {
         let mut guard = state
             .config
             .lock()
             .map_err(|_| "Failed to lock config state".to_string())?;
         let prev = guard.always_on_top;
-        *guard = config.clone();
-        prev
+        let merged = config::merge_frontend_config(&guard, config);
+        *guard = merged.clone();
+        (prev, merged)
     };
 
-    config::save_config(&state.data_dir, &config)?;
+    config::save_config(&state.data_dir, &merged)?;
 
-    if prev_on_top != config.always_on_top {
+    if prev_on_top != merged.always_on_top {
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_always_on_top(config.always_on_top);
+            let _ = window.set_always_on_top(merged.always_on_top);
         }
     }
 
-    let recent_dirs: Vec<String> = config.recent_projects.iter().map(|p| p.path.clone()).collect();
+    let recent_dirs: Vec<String> = merged.recent_projects.iter().map(|p| p.path.clone()).collect();
     let _ = menu::update_recent_directories_menu(&app, recent_dirs);
 
     Ok(())

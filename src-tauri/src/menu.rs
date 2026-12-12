@@ -263,14 +263,25 @@ pub fn update_recent_directories_menu<R: Runtime>(
     Ok(())
 }
 
+fn tail_ellipsis(path: &str, max_len: usize) -> String {
+    if max_len <= 3 {
+        return ".".repeat(max_len);
+    }
+    let keep = max_len - 3;
+    let mut tail: Vec<char> = path.chars().rev().take(keep).collect();
+    tail.reverse();
+    let suffix: String = tail.into_iter().collect();
+    format!("...{}", suffix)
+}
+
 fn shorten_path(path: &str, max_len: usize) -> String {
-    if path.len() <= max_len {
+    if path.chars().count() <= max_len {
         return path.to_string();
     }
 
     let components: Vec<&str> = path.split(std::path::MAIN_SEPARATOR).collect();
     if components.len() <= 3 {
-        return format!("...{}", &path[path.len() - max_len + 3..]);
+        return tail_ellipsis(path, max_len);
     }
 
     let first = components[0];
@@ -283,8 +294,8 @@ fn shorten_path(path: &str, max_len: usize) -> String {
         last_two.join(std::path::MAIN_SEPARATOR_STR)
     );
 
-    if shortened.len() > max_len {
-        format!("...{}", &path[path.len() - max_len + 3..])
+    if shortened.chars().count() > max_len {
+        tail_ellipsis(path, max_len)
     } else {
         shortened
     }
@@ -347,4 +358,22 @@ pub fn update_menu_item_state<R: Runtime>(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shorten_path;
+
+    #[test]
+    fn shorten_path_handles_long_multibyte_unicode_paths() {
+        let vietnamese = "C:\\Users\\revis\\Dự_án_hoạt_hình_mới\\Phân_cảnh_đặc_biệt_nhất_2026";
+        let japanese = "C:\\Users\\revis\\制作\\絵コンテプロジェクト_長編アニメーション第一話";
+
+        for path in [vietnamese, japanese] {
+            for max_len in [50usize, 20usize, 3usize] {
+                let result = shorten_path(path, max_len);
+                assert!(result.chars().count() <= max_len);
+            }
+        }
+    }
 }

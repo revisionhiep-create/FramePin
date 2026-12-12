@@ -1,6 +1,6 @@
 [package]
 name = "FramePin"
-version = "0.3.2"
+version = "1.0.0"
 description = "Portable local-first storyboard sketching and visual annotation desktop app"
 authors = ["FramePin Contributors"]
 edition = "2024"

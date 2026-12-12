@@ -32,6 +32,7 @@ import {
   createImageSlideEntry,
   exportStemForSlide,
   joinPath,
+  mergeRefreshedSlides,
   nextSlidePrefix,
   normalizeSession,
   pathsEqual,
@@ -845,6 +846,10 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
         baseImages: {},
         thumbnails: {},
         dimensionNotices: {},
+        clearedCommentsSnapshot: null,
+        highlightedCommentId: null,
+        focusRequest: null,
+        cursorArtboardCoords: null,
         loadingProject: false,
       })
 
@@ -932,33 +937,39 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       const assets = await invoke<ProjectAssetsPayload>('list_project_assets', {
         projectDir: activeProject.path,
       })
-      const { newImages } = reconcileProjectAssets(session, assets)
+      if (get().activeProject?.path !== activeProject.path) return
+
+      const preRefreshSession = get().session || session
+      const { newImages } = reconcileProjectAssets(preRefreshSession, assets)
 
       // Check existing image slides for updates / hot-reload
-      const nextBaseImages = { ...get().baseImages }
-      const nextThumbs = { ...get().thumbnails }
-      const nextNotices = { ...get().dimensionNotices }
+      const updatedBaseImages: Record<string, BaseImageAsset> = {}
+      const updatedThumbs: Record<string, string> = {}
+      const updatedNotices: Record<string, string> = {}
+      const clearedNoticeIds = new Set<string>()
       let reloadActiveCanvas = false
 
-      for (const slide of session.slides) {
+      for (const slide of preRefreshSession.slides) {
         if (!slide.baseImage) continue
         if (!assets.images.some((i) => i.toLowerCase() === slide.baseImage?.toLowerCase())) {
           continue
         }
         try {
-          const prevAsset = nextBaseImages[slide.id]
+          const prevAsset = get().baseImages[slide.id]
           const freshAsset = await loadBaseImageAsset(
             activeProject.path,
             slide.baseImage,
             (prevAsset?.version || 0) + 1
           )
+          if (get().activeProject?.path !== activeProject.path) return
+
           if (!prevAsset || prevAsset.dataUrl !== freshAsset.dataUrl) {
-            nextBaseImages[slide.id] = freshAsset
+            updatedBaseImages[slide.id] = freshAsset
             if (freshAsset.width !== slide.width || freshAsset.height !== slide.height) {
-              nextNotices[slide.id] =
+              updatedNotices[slide.id] =
                 `Source image resized on disk (${freshAsset.width}x${freshAsset.height} vs artboard ${slide.width}x${slide.height})`
             } else {
-              delete nextNotices[slide.id]
+              clearedNoticeIds.add(slide.id)
             }
             const strokes =
               slide.id === get().activeSlideId
@@ -967,7 +978,7 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
                     joinPath(activeProject.path, slide.file),
                     activeProject.path
                   )
-            nextThumbs[slide.id] = await loadOrBuildThumbnailUrl(
+            updatedThumbs[slide.id] = await loadOrBuildThumbnailUrl(
               activeProject.path,
               slide,
               freshAsset,
@@ -985,20 +996,24 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
         }
       }
 
-      const nextSlides = [...session.slides]
+      const importedEntries: SlideEntry[] = []
+      const usedFiles = preRefreshSession.slides.map((s) => s.file)
       for (const imgName of newImages) {
         try {
           const asset = await loadBaseImageAsset(activeProject.path, imgName)
+          if (get().activeProject?.path !== activeProject.path) return
+
           const entry = createImageSlideEntry(
-            nextSlides.length,
+            preRefreshSession.slides.length + importedEntries.length,
             imgName,
             asset.width,
             asset.height,
-            nextSlides.map((s) => s.file)
+            usedFiles
           )
-          nextSlides.push(entry)
-          nextBaseImages[entry.id] = asset
-          nextThumbs[entry.id] = await loadOrBuildThumbnailUrl(
+          usedFiles.push(entry.file)
+          importedEntries.push(entry)
+          updatedBaseImages[entry.id] = asset
+          updatedThumbs[entry.id] = await loadOrBuildThumbnailUrl(
             activeProject.path,
             entry,
             asset,
@@ -1012,22 +1027,37 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
         }
       }
 
-      const nextSession: ProjectSession = { ...session, slides: nextSlides }
-      if (newImages.length > 0) {
+      const latestSession = get().session
+      if (get().activeProject?.path !== activeProject.path || !latestSession) return
+
+      const mergedSlides = mergeRefreshedSlides(latestSession.slides, importedEntries)
+      const addedCount = mergedSlides.length - latestSession.slides.length
+      const nextSession: ProjectSession = { ...latestSession, slides: mergedSlides }
+
+      if (addedCount > 0) {
         await writeSessionJson(activeProject.path, nextSession)
-        get().showToast(`Imported ${newImages.length} new image${newImages.length > 1 ? 's' : ''}`)
+        if (get().activeProject?.path !== activeProject.path) return
+        get().showToast(`Imported ${addedCount} new image${addedCount > 1 ? 's' : ''}`)
       }
 
-      set((s) => ({
-        session: nextSession,
-        baseImages: nextBaseImages,
-        thumbnails: nextThumbs,
-        dimensionNotices: nextNotices,
-        sceneLoadNonce: reloadActiveCanvas ? s.sceneLoadNonce + 1 : s.sceneLoadNonce,
-      }))
+      set((s) => {
+        const mergedNotices = { ...s.dimensionNotices, ...updatedNotices }
+        for (const id of clearedNoticeIds) {
+          if (!updatedNotices[id]) {
+            delete mergedNotices[id]
+          }
+        }
+        return {
+          session: addedCount > 0 ? nextSession : s.session,
+          baseImages: { ...s.baseImages, ...updatedBaseImages },
+          thumbnails: { ...s.thumbnails, ...updatedThumbs },
+          dimensionNotices: mergedNotices,
+          sceneLoadNonce: reloadActiveCanvas ? s.sceneLoadNonce + 1 : s.sceneLoadNonce,
+        }
+      })
 
-      if (!get().activeSlideId && nextSlides.length > 0) {
-        await get().selectSlide(nextSlides[0].id)
+      if (!get().activeSlideId && nextSession.slides.length > 0) {
+        await get().selectSlide(nextSession.slides[0].id)
       }
     } catch (err) {
       get().showToast(`Refresh failed: ${err}`, 'error')
@@ -1220,20 +1250,27 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       )
     }
 
-    let nextSession = session
-    if (Boolean(slide.hasUserStrokes) !== hasStrokes) {
-      const updatedSlides = session.slides.map((s) =>
-        s.id === slide.id ? { ...s, hasUserStrokes: hasStrokes } : s
-      )
-      nextSession = { ...session, slides: updatedSlides }
-      await writeSessionJson(activeProject.path, nextSession)
+    const latestSession = get().session
+    if (get().activeProject?.path !== activeProject.path || !latestSession) return
+    const latestSlide = latestSession.slides.find((s) => s.id === slide.id)
+    if (!latestSlide) return
+
+    let sessionToPersist = latestSession
+    if (Boolean(latestSlide.hasUserStrokes) !== hasStrokes) {
+      sessionToPersist = {
+        ...latestSession,
+        slides: latestSession.slides.map((s) =>
+          s.id === slide.id ? { ...s, hasUserStrokes: hasStrokes } : s
+        ),
+      }
+      await writeSessionJson(activeProject.path, sessionToPersist)
     } else if (slideDirty) {
-      await writeSessionJson(activeProject.path, session)
+      await writeSessionJson(activeProject.path, latestSession)
     }
 
     const thumbUrl = await loadOrBuildThumbnailUrl(
       activeProject.path,
-      slide,
+      latestSlide,
       baseImages[slide.id] || null,
       cleanStrokes.elements,
       cleanStrokes.files,
@@ -1241,9 +1278,18 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       true
     ).catch(() => get().thumbnails[slide.id] || '')
 
+    if (get().activeProject?.path !== activeProject.path) return
+
     set((s) => ({
-      session: nextSession,
-      slideDirty: false,
+      session: s.session
+        ? {
+            ...s.session,
+            slides: s.session.slides.map((sl) =>
+              sl.id === slide.id ? { ...sl, hasUserStrokes: hasStrokes } : sl
+            ),
+          }
+        : s.session,
+      slideDirty: s.activeSlideId === slide.id ? false : s.slideDirty,
       thumbnails: thumbUrl ? { ...s.thumbnails, [slide.id]: thumbUrl } : s.thumbnails,
     }))
   },
@@ -1255,14 +1301,17 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       await get().flushActiveSlide()
     }
 
+    const latestSession = get().session
+    if (get().activeProject?.path !== activeProject.path || !latestSession) return
+
     const safeW = Math.max(64, Math.min(8192, Math.round(width) || 1920))
     const safeH = Math.max(64, Math.min(8192, Math.round(height) || 1080))
     const entry = createBlankSlideEntry(
-      session.slides.length,
+      latestSession.slides.length,
       safeW,
       safeH,
       title,
-      session.slides.map((s) => s.file)
+      latestSession.slides.map((s) => s.file)
     )
 
     await writeExcalidrawStrokes(
@@ -1272,9 +1321,11 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       config.canvas.artboardTheme
     )
 
+    const currentSession = get().session
+    if (get().activeProject?.path !== activeProject.path || !currentSession) return
     const nextSession: ProjectSession = {
-      ...session,
-      slides: [...session.slides, entry],
+      ...currentSession,
+      slides: [...currentSession.slides, entry],
     }
     await writeSessionJson(activeProject.path, nextSession)
 
@@ -1287,6 +1338,8 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       config.canvas.artboardTheme,
       true
     ).catch(() => '')
+
+    if (get().activeProject?.path !== activeProject.path) return
 
     set((s) => ({
       session: nextSession,
@@ -1303,11 +1356,14 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       await get().flushActiveSlide()
     }
 
+    const latestSession = get().session
+    if (get().activeProject?.path !== activeProject.path || !latestSession) return
+
     const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png'
-    const prefix = nextSlidePrefix(session.slides.length)
+    const prefix = nextSlidePrefix(latestSession.slides.length)
     const desiredStem = uniqueSlideStem(
       slugifySlideTitle(preferredName || `${prefix}_paste`),
-      session.slides
+      latestSession.slides
         .map((s) => s.baseImage?.replace(/\.[^.]+$/, '') || '')
         .filter(Boolean)
     )
@@ -1325,18 +1381,21 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       bytesToDataUrl(bytes, mimeType),
     ])
 
+    const currentSession = get().session
+    if (get().activeProject?.path !== activeProject.path || !currentSession) return
+
     const asset: BaseImageAsset = { dataUrl, width, height, mimeType, version: 1 }
     const entry = createImageSlideEntry(
-      session.slides.length,
+      currentSession.slides.length,
       filename,
       width,
       height,
-      session.slides.map((s) => s.file)
+      currentSession.slides.map((s) => s.file)
     )
 
     const nextSession: ProjectSession = {
-      ...session,
-      slides: [...session.slides, entry],
+      ...currentSession,
+      slides: [...currentSession.slides, entry],
     }
     await writeSessionJson(activeProject.path, nextSession)
 
@@ -1349,6 +1408,8 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       config.canvas.artboardTheme,
       true
     ).catch(() => '')
+
+    if (get().activeProject?.path !== activeProject.path) return
 
     set((s) => ({
       session: nextSession,
@@ -1478,13 +1539,16 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       await get().flushActiveSlide()
     }
 
-    const idx = session.slides.findIndex((s) => s.id === slideId)
+    const latestSession = get().session
+    if (get().activeProject?.path !== activeProject.path || !latestSession) return
+
+    const idx = latestSession.slides.findIndex((s) => s.id === slideId)
     if (idx === -1) return
-    const source = session.slides[idx]
+    const source = latestSession.slides[idx]
 
     const stem = uniqueSlideStem(
       `${slugifySlideTitle(source.title)}_copy`,
-      session.slides.map((s) => exportStemForSlide(s))
+      latestSession.slides.map((s) => exportStemForSlide(s))
     )
     const newFile = `${stem}.excalidraw`
 
@@ -1502,24 +1566,30 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       })
     }
 
+    const currentSession = get().session
+    if (get().activeProject?.path !== activeProject.path || !currentSession) return
+    const currentIdx = currentSession.slides.findIndex((s) => s.id === slideId)
+    if (currentIdx === -1) return
+    const currentSource = currentSession.slides[currentIdx]
+
     const cloned: SlideEntry = {
-      ...source,
+      ...currentSource,
       id: crypto.randomUUID(),
-      title: `${source.title} (copy)`,
+      title: `${currentSource.title} (copy)`,
       file: newFile,
-      comments: source.comments.map((c) => ({
+      comments: currentSource.comments.map((c) => ({
         ...c,
         id: crypto.randomUUID(),
       })),
     }
 
-    const updatedSlides = [...session.slides]
-    updatedSlides.splice(idx + 1, 0, cloned)
+    const updatedSlides = [...currentSession.slides]
+    updatedSlides.splice(currentIdx + 1, 0, cloned)
     const renumbered = updatedSlides.map((s, i) => ({ ...s, order: i }))
-    const nextSession: ProjectSession = { ...session, slides: renumbered }
+    const nextSession: ProjectSession = { ...currentSession, slides: renumbered }
     await writeSessionJson(activeProject.path, nextSession)
 
-    const srcAsset = baseImages[source.id] || null
+    const srcAsset = get().baseImages[currentSource.id] || baseImages[currentSource.id] || null
     const strokes = await readExcalidrawStrokes(
       joinPath(activeProject.path, cloned.file),
       activeProject.path
@@ -1532,7 +1602,9 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       strokes.files,
       config.canvas.artboardTheme,
       true
-    ).catch(() => get().thumbnails[source.id] || '')
+    ).catch(() => get().thumbnails[currentSource.id] || '')
+
+    if (get().activeProject?.path !== activeProject.path) return
 
     set((s) => ({
       session: nextSession,

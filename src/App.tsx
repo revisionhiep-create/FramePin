@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { TopBar } from './components/TopBar'
 import { DockLayout } from './components/DockLayout'
 import { SlidesGallery } from './components/SlidesGallery'
@@ -87,6 +88,13 @@ export function App() {
       'menu-command',
       async (event) => {
         const { command, data } = event.payload
+        if (command.startsWith('recent_dir_')) {
+          if (data?.directory) {
+            await useFramePinStore.getState().openProject(data.directory)
+          }
+          return
+        }
+
         switch (command) {
           case 'open_directory':
             await linkProjectFolder()
@@ -109,15 +117,18 @@ export function App() {
           case 'reset_zoom':
             requestFitFrame()
             break
-          case 'recent_dir_0':
-          case 'recent_dir_1':
-          case 'recent_dir_2':
-          case 'recent_dir_3':
-          case 'recent_dir_4':
-            if (data?.directory) {
-              await useFramePinStore.getState().openProject(data.directory)
-            }
+          case 'quit':
+          case 'close_window':
+            await getCurrentWindow().close()
             break
+          case 'minimize':
+            await getCurrentWindow().minimize()
+            break
+          case 'fullscreen': {
+            const win = getCurrentWindow()
+            await win.setFullscreen(!(await win.isFullscreen()))
+            break
+          }
           default:
             break
         }

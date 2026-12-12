@@ -190,3 +190,38 @@ export function reconcileProjectAssets(
 
   return { newImages, newExcalidrawFiles }
 }
+
+export function mergeRefreshedSlides(
+  currentSlides: SlideEntry[],
+  newlyImportedSlides: SlideEntry[]
+): SlideEntry[] {
+  if (newlyImportedSlides.length === 0) return currentSlides
+
+  const knownImages = new Set(
+    currentSlides
+      .map((s) => s.baseImage?.toLowerCase())
+      .filter((v): v is string => Boolean(v))
+  )
+  const knownFiles = new Set(currentSlides.map((s) => s.file.toLowerCase()))
+  const additions: SlideEntry[] = []
+
+  for (const incoming of newlyImportedSlides) {
+    if (incoming.baseImage && knownImages.has(incoming.baseImage.toLowerCase())) {
+      continue
+    }
+    if (knownFiles.has(incoming.file.toLowerCase())) {
+      continue
+    }
+    if (incoming.baseImage) {
+      knownImages.add(incoming.baseImage.toLowerCase())
+    }
+    knownFiles.add(incoming.file.toLowerCase())
+    additions.push({
+      ...incoming,
+      order: currentSlides.length + additions.length,
+    })
+  }
+
+  if (additions.length === 0) return currentSlides
+  return [...currentSlides, ...additions]
+}

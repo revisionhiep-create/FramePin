@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   createBlankSlideEntry,
+  createImageSlideEntry,
+  mergeRefreshedSlides,
   reconcileProjectAssets,
   reorderSlideList,
 } from './session'
@@ -47,5 +49,32 @@ describe('session management helpers', () => {
 
     expect(reconciled.newImages).toEqual(['03_new_render.png'])
     expect(reconciled.newExcalidrawFiles).toEqual(['04_sketch.excalidraw'])
+  })
+
+  it('merges newly imported slides onto fresh session state without overwriting concurrent edits', () => {
+    const existing = createBlankSlideEntry(0, 1920, 1080, '01_intro')
+    existing.baseImage = '01_intro.png'
+    existing.note = 'User edited note during refresh'
+    existing.comments = [
+      {
+        id: 'c1',
+        number: 1,
+        type: 'pin',
+        x: 100,
+        y: 200,
+        text: 'Concurrent comment',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]
+
+    const duplicate = createImageSlideEntry(0, '01_INTRO.png', 1920, 1080, [existing.file])
+    const brandNew = createImageSlideEntry(0, '02_action.png', 1280, 720, [existing.file])
+
+    const merged = mergeRefreshedSlides([existing], [duplicate, brandNew])
+    expect(merged).toHaveLength(2)
+    expect(merged[0].note).toBe('User edited note during refresh')
+    expect(merged[0].comments).toHaveLength(1)
+    expect(merged[1].baseImage).toBe('02_action.png')
+    expect(merged[1].order).toBe(1)
   })
 })
