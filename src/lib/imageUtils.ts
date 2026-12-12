@@ -86,3 +86,43 @@ export async function rgbaToPngBytes(
 
   return new Uint8Array(await blob.arrayBuffer())
 }
+
+export async function rotateImageDataUrl(
+  dataUrl: string,
+  rotationDeg: 0 | 90 | 180 | 270
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error('Failed to decode base image for rotation'))
+    image.src = dataUrl
+  })
+
+  const srcW = img.naturalWidth || 1920
+  const srcH = img.naturalHeight || 1080
+  if (rotationDeg === 0) {
+    return { dataUrl, width: srcW, height: srcH }
+  }
+
+  const swap = rotationDeg === 90 || rotationDeg === 270
+  const outW = swap ? srcH : srcW
+  const outH = swap ? srcW : srcH
+
+  const canvas = document.createElement('canvas')
+  canvas.width = outW
+  canvas.height = outH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    throw new Error('Could not initialize 2D canvas context for image rotation')
+  }
+
+  ctx.translate(outW / 2, outH / 2)
+  ctx.rotate((rotationDeg * Math.PI) / 180)
+  ctx.drawImage(img, -srcW / 2, -srcH / 2)
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    width: outW,
+    height: outH,
+  }
+}

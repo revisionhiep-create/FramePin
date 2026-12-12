@@ -8,6 +8,7 @@ import { DockLayout } from './components/DockLayout'
 import { SlidesGallery } from './components/SlidesGallery'
 import { CommentsPanel } from './components/CommentsPanel'
 import { CanvasStage } from './components/CanvasStage'
+import { HotkeysModal } from './components/HotkeysModal'
 import { useFramePinStore } from './store/useFramePinStore'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { promptForName } from './lib/namePrompt'
@@ -164,6 +165,8 @@ export function App() {
         commentsPanel={<CommentsPanel />}
         centerCanvas={<CanvasStage />}
       />
+
+      <HotkeysModal />
 
       {toast && (
         <div

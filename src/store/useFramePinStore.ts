@@ -14,6 +14,7 @@ import type {
   ProjectRef,
   ProjectSession,
   SlideEntry,
+  SlideRotation,
 } from '../types'
 import { extractUserStrokes } from '../lib/artboard'
 import {
@@ -47,8 +48,16 @@ import {
   isSupportedImageFilename,
   mimeTypeFromFilename,
   rgbaToPngBytes,
+  rotateImageDataUrl,
 } from '../lib/imageUtils'
 import { generateThumbnailPng } from '../lib/thumbnails'
+import { type HotkeyActionId } from '../lib/hotkeys'
+import {
+  nextSlideRotation,
+  rotateComments90,
+  rotateElements90,
+  type RotateDirection,
+} from '../lib/slideTransform'
 
 const DEFAULT_CONFIG: FramePinConfig = {
   version: 1,
@@ -78,6 +87,7 @@ const DEFAULT_CONFIG: FramePinConfig = {
   theme: 'dark',
   sidebarVisible: true,
   showDecorations: true,
+  hotkeys: {},
 }
 
 let slideSaveTimer: ReturnType<typeof setTimeout> | null = null
@@ -86,6 +96,7 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 let toastCounter = 0
 let focusCounter = 0
+let isRotatingSlide = false
 
 function scheduleConfigSave(config: FramePinConfig) {
   if (configSaveTimer) clearTimeout(configSaveTimer)
@@ -152,7 +163,8 @@ async function writeSessionJson(projectDir: string, session: ProjectSession): Pr
 async function loadBaseImageAsset(
   projectDir: string,
   filename: string,
-  version = 1
+  version = 1,
+  rotation: SlideRotation = 0
 ): Promise<BaseImageAsset> {
   const fullPath = joinPath(projectDir, filename)
   const rawBytes = await invoke<number[]>('read_binary_file', {
@@ -165,6 +177,16 @@ async function loadBaseImageAsset(
     getImageDimensionsFromBytes(bytes, mimeType),
     bytesToDataUrl(bytes, mimeType),
   ])
+  if (rotation !== 0) {
+    const rotated = await rotateImageDataUrl(dataUrl, rotation)
+    return {
+      dataUrl: rotated.dataUrl,
+      width: rotated.width,
+      height: rotated.height,
+      mimeType: 'image/png',
+      version,
+    }
+  }
   return { dataUrl, width, height, mimeType, version }
 }
 
@@ -314,6 +336,13 @@ interface FramePinStore {
   toggleOnionSkin: () => void
   toggleTouchPanOnly: () => void
   togglePinMode: () => void
+
+  hotkeysModalOpen: boolean
+  setHotkeysModalOpen: (open: boolean) => void
+  setHotkeyBinding: (actionId: HotkeyActionId, combo: string) => void
+  resetHotkeyBinding: (actionId: HotkeyActionId) => void
+  resetAllHotkeys: () => void
+  rotateActiveSlide: (dir: RotateDirection) => Promise<void>
 }
 
 export const useFramePinStore = create<FramePinStore>((set, get) => ({
@@ -343,6 +372,7 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
   clearedCommentsSnapshot: null,
   cursorArtboardCoords: null,
   exporting: false,
+  hotkeysModalOpen: false,
 
   showToast: (message, kind = 'info') => {
     toastCounter += 1
@@ -564,7 +594,13 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
     if (!slide) return
 
     const baseAsset = slide.baseImage
-      ? baseImages[slide.id] || (await loadBaseImageAsset(activeProject.path, slide.baseImage))
+      ? baseImages[slide.id] ||
+        (await loadBaseImageAsset(
+          activeProject.path,
+          slide.baseImage,
+          1,
+          slide.baseImageRotation ?? 0
+        ))
       : null
     const strokes =
       slide.id === activeSlideId
@@ -618,7 +654,12 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
       for (const slide of selectedSlides) {
         const baseAsset = slide.baseImage
           ? get().baseImages[slide.id] ||
-            (await loadBaseImageAsset(activeProject.path, slide.baseImage))
+            (await loadBaseImageAsset(
+              activeProject.path,
+              slide.baseImage,
+              1,
+              slide.baseImageRotation ?? 0
+            ))
           : null
         const strokes =
           slide.id === activeSlideId
@@ -714,6 +755,7 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
         ...config,
         layout: { ...DEFAULT_CONFIG.layout, ...(config.layout || {}) },
         canvas: { ...DEFAULT_CONFIG.canvas, ...(config.canvas || {}) },
+        hotkeys: { ...(config.hotkeys || {}) },
       }
 
       set({ portablePaths, config: mergedConfig, projects, initialized: true })
@@ -835,6 +877,7 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
           ...freshConfig,
           layout: { ...DEFAULT_CONFIG.layout, ...(freshConfig.layout || {}) },
           canvas: { ...DEFAULT_CONFIG.canvas, ...(freshConfig.canvas || {}) },
+          hotkeys: { ...(freshConfig.hotkeys || {}) },
         },
         projects,
         activeProject: projRef,
@@ -866,7 +909,12 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
           try {
             const baseImg = slide.baseImage
               ? get().baseImages[slide.id] ||
-                (await loadBaseImageAsset(projRef.path, slide.baseImage))
+                (await loadBaseImageAsset(
+                  projRef.path,
+                  slide.baseImage,
+                  1,
+                  slide.baseImageRotation ?? 0
+                ))
               : null
             if (baseImg && !get().baseImages[slide.id]) {
               set((s) => ({ baseImages: { ...s.baseImages, [slide.id]: baseImg } }))
@@ -959,7 +1007,8 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
           const freshAsset = await loadBaseImageAsset(
             activeProject.path,
             slide.baseImage,
-            (prevAsset?.version || 0) + 1
+            (prevAsset?.version || 0) + 1,
+            slide.baseImageRotation ?? 0
           )
           if (get().activeProject?.path !== activeProject.path) return
 
@@ -1079,7 +1128,8 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
           const freshAsset = await loadBaseImageAsset(
             activeProject.path,
             matchingSlide.baseImage!,
-            (prevAsset?.version || 0) + 1
+            (prevAsset?.version || 0) + 1,
+            matchingSlide.baseImageRotation ?? 0
           )
           if (prevAsset && prevAsset.dataUrl === freshAsset.dataUrl) {
             return
@@ -1153,7 +1203,12 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
     let baseAsset = get().baseImages[slide.id] || null
     if (slide.baseImage && !baseAsset) {
       try {
-        baseAsset = await loadBaseImageAsset(activeProject.path, slide.baseImage)
+        baseAsset = await loadBaseImageAsset(
+          activeProject.path,
+          slide.baseImage,
+          1,
+          slide.baseImageRotation ?? 0
+        )
       } catch (err) {
         console.warn('[FramePin] Could not load base image:', slide.baseImage, err)
       }
@@ -1832,4 +1887,149 @@ export const useFramePinStore = create<FramePinStore>((set, get) => ({
   },
 
   togglePinMode: () => set((s) => ({ pinModeEnabled: !s.pinModeEnabled })),
+
+  setHotkeysModalOpen: (open) => set({ hotkeysModalOpen: open }),
+
+  setHotkeyBinding: (actionId, combo) => {
+    const cfg = get().config
+    const nextConfig: FramePinConfig = {
+      ...cfg,
+      hotkeys: {
+        ...(cfg.hotkeys || {}),
+        [actionId]: combo,
+      },
+    }
+    set({ config: nextConfig })
+    scheduleConfigSave(nextConfig)
+  },
+
+  resetHotkeyBinding: (actionId) => {
+    const cfg = get().config
+    const nextHotkeys = { ...(cfg.hotkeys || {}) }
+    delete nextHotkeys[actionId]
+    const nextConfig: FramePinConfig = {
+      ...cfg,
+      hotkeys: nextHotkeys,
+    }
+    set({ config: nextConfig })
+    scheduleConfigSave(nextConfig)
+  },
+
+  resetAllHotkeys: () => {
+    const cfg = get().config
+    const nextConfig: FramePinConfig = {
+      ...cfg,
+      hotkeys: {},
+    }
+    set({ config: nextConfig })
+    scheduleConfigSave(nextConfig)
+  },
+
+  rotateActiveSlide: async (dir) => {
+    if (isRotatingSlide) return
+    const {
+      activeProject,
+      session,
+      activeSlideId,
+      activeUserElements,
+      activeUserFiles,
+      baseImages,
+      config,
+    } = get()
+    if (!activeProject || !session || !activeSlideId) return
+    const slide = session.slides.find((s) => s.id === activeSlideId)
+    if (!slide) return
+
+    isRotatingSlide = true
+    try {
+      if (slideSaveTimer) {
+        clearTimeout(slideSaveTimer)
+        slideSaveTimer = null
+      }
+
+      const newW = slide.height
+      const newH = slide.width
+      const newRotation = nextSlideRotation(slide.baseImageRotation, dir)
+      const rotatedElements = rotateElements90(activeUserElements, slide.width, slide.height, dir)
+
+      let nextBaseAsset: BaseImageAsset | null = baseImages[slide.id] || null
+      if (slide.baseImage) {
+        nextBaseAsset = await loadBaseImageAsset(
+          activeProject.path,
+          slide.baseImage,
+          (baseImages[slide.id]?.version || 0) + 1,
+          newRotation
+        )
+      }
+
+      const slidePath = joinPath(activeProject.path, slide.file)
+      const hasStrokes = rotatedElements.length > 0
+      const fileExistsOnDisk = await invoke<boolean>('file_exists', {
+        filePath: slidePath,
+        allowedBase: activeProject.path,
+      }).catch(() => false)
+
+      if (hasStrokes || fileExistsOnDisk || !slide.baseImage) {
+        await writeExcalidrawStrokes(
+          slidePath,
+          rotatedElements,
+          activeUserFiles,
+          config.canvas.artboardTheme
+        )
+      }
+
+      const latestSession = get().session
+      if (get().activeProject?.path !== activeProject.path || !latestSession) return
+      const latestSlide = latestSession.slides.find((s) => s.id === slide.id)
+      if (!latestSlide) return
+
+      const freshRotatedComments = rotateComments90(
+        latestSlide.comments,
+        slide.width,
+        slide.height,
+        dir
+      )
+
+      const updatedSlide: SlideEntry = {
+        ...latestSlide,
+        width: newW,
+        height: newH,
+        baseImageRotation: newRotation,
+        comments: freshRotatedComments,
+        hasUserStrokes: hasStrokes,
+      }
+      const nextSession: ProjectSession = {
+        ...latestSession,
+        slides: latestSession.slides.map((s) => (s.id === slide.id ? updatedSlide : s)),
+      }
+      await writeSessionJson(activeProject.path, nextSession)
+
+      const thumbUrl = await loadOrBuildThumbnailUrl(
+        activeProject.path,
+        updatedSlide,
+        nextBaseAsset,
+        rotatedElements,
+        activeUserFiles,
+        config.canvas.artboardTheme,
+        true
+      ).catch(() => get().thumbnails[slide.id] || '')
+
+      if (get().activeProject?.path !== activeProject.path) return
+
+      set((s) => ({
+        session: nextSession,
+        activeUserElements: s.activeSlideId === slide.id ? rotatedElements : s.activeUserElements,
+        slideDirty: s.activeSlideId === slide.id ? false : s.slideDirty,
+        sceneLoadNonce: s.activeSlideId === slide.id ? s.sceneLoadNonce + 1 : s.sceneLoadNonce,
+        baseImages: nextBaseAsset ? { ...s.baseImages, [slide.id]: nextBaseAsset } : s.baseImages,
+        thumbnails: thumbUrl ? { ...s.thumbnails, [slide.id]: thumbUrl } : s.thumbnails,
+      }))
+
+      get().showToast(`Rotated 90° ${dir === 'cw' ? 'CW' : 'CCW'} (${newW}×${newH})`)
+    } catch (err) {
+      get().showToast(`Rotate failed: ${err}`, 'error')
+    } finally {
+      isRotatingSlide = false
+    }
+  },
 }))

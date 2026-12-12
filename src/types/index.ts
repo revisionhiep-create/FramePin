@@ -47,6 +47,7 @@ export interface FramePinConfig {
   theme: string
   sidebarVisible: boolean
   showDecorations: boolean
+  hotkeys?: Record<string, string>
 }
 
 export interface PortablePaths {
@@ -73,12 +74,15 @@ export interface PinComment {
   createdAt: string
 }
 
+export type SlideRotation = 0 | 90 | 180 | 270
+
 export interface SlideEntry {
   id: string
   order: number
   title: string
   file: string
   baseImage?: string
+  baseImageRotation?: SlideRotation
   width: number
   height: number
   note: string

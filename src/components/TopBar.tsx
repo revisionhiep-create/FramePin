@@ -4,6 +4,7 @@ import {
   FolderOpen,
   FolderPlus,
   Hand,
+  Keyboard,
   Layers,
   Maximize2,
   Moon,
@@ -36,6 +37,7 @@ export function TopBar() {
     togglePinMode,
     toggleTouchPanOnly,
     toggleAlwaysOnTop,
+    setHotkeysModalOpen,
   } = useFramePinStore()
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -275,6 +277,17 @@ export function TopBar() {
         >
           <Hand size={13} />
           <span className="hidden xl:inline">Palm Reject</span>
+        </button>
+
+        {/* Hotkeys & TourBox Setup */}
+        <button
+          type="button"
+          onClick={() => setHotkeysModalOpen(true)}
+          title="Hotkeys & TourBox Setup"
+          className="flex items-center gap-1 h-7 px-2 rounded text-xs bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text-muted)] hover:text-[var(--app-text)] transition-colors cursor-pointer"
+        >
+          <Keyboard size={13} />
+          <span className="hidden xl:inline">Hotkeys</span>
         </button>
 
         {/* Always on Top */}

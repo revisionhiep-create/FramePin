@@ -1,5 +1,11 @@
 import { useEffect } from 'react'
 import { useFramePinStore } from '../store/useFramePinStore'
+import { getCanvasController, isHotkeyModalRecording } from '../lib/canvasBridge'
+import {
+  matchHotkeyAction,
+  normalizeKeyEventToCombo,
+  resolveHotkeys,
+} from '../lib/hotkeys'
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -10,9 +16,13 @@ function isEditableElement(target: EventTarget | null): boolean {
 export function useKeyboardShortcuts() {
   useEffect(() => {
     const handleKeyDownCapture = (e: KeyboardEvent) => {
+      if (isHotkeyModalRecording() || useFramePinStore.getState().hotkeysModalOpen) {
+        return
+      }
+
       const modKey = e.ctrlKey || e.metaKey
 
-      // Ctrl+Shift+V: Paste clipboard image as a new slide (plain Ctrl+V goes to Excalidraw)
+      // Fixed global shortcut: Ctrl+Shift+V pastes clipboard image as a new slide
       if (modKey && e.shiftKey && e.key.toLowerCase() === 'v') {
         e.preventDefault()
         e.stopPropagation()
@@ -20,7 +30,7 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      // Ctrl+S: Flush active slide & session.json immediately
+      // Fixed global shortcut: Ctrl+S flushes active slide & session.json immediately
       if (modKey && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault()
         e.stopPropagation()
@@ -30,23 +40,73 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      // Ctrl+0: Fit artboard frame in viewport
-      if (modKey && !e.shiftKey && e.key === '0') {
-        e.preventDefault()
-        e.stopPropagation()
-        useFramePinStore.getState().requestFitFrame()
+      if (isEditableElement(e.target)) {
         return
       }
 
-      // PageUp / PageDown: Step between slides when not editing text
-      if (!isEditableElement(e.target)) {
-        if (e.key === 'PageUp') {
-          e.preventDefault()
-          void useFramePinStore.getState().selectAdjacentSlide(-1)
-        } else if (e.key === 'PageDown') {
-          e.preventDefault()
-          void useFramePinStore.getState().selectAdjacentSlide(1)
-        }
+      const combo = normalizeKeyEventToCombo(e)
+      if (!combo) return
+
+      const state = useFramePinStore.getState()
+      const activeHotkeys = resolveHotkeys(state.config.hotkeys)
+      const action = matchHotkeyAction(combo, activeHotkeys, state.config.hotkeys)
+      if (!action) return
+
+      e.preventDefault()
+      e.stopPropagation()
+
+      const controller = getCanvasController()
+
+      switch (action) {
+        case 'zoomIn':
+          controller?.zoomIn()
+          break
+        case 'zoomOut':
+          controller?.zoomOut()
+          break
+        case 'fitFrame':
+          if (controller) controller.fitFrame()
+          else state.requestFitFrame()
+          break
+        case 'zoom100':
+          controller?.zoom100()
+          break
+        case 'brushSmaller':
+          controller?.stepBrushSize(-1)
+          break
+        case 'brushLarger':
+          controller?.stepBrushSize(1)
+          break
+        case 'toolBrush':
+          controller?.setTool('freedraw')
+          break
+        case 'toolEraser':
+          controller?.setTool('eraser')
+          break
+        case 'toolSelect':
+          controller?.setTool('selection')
+          break
+        case 'toolHand':
+          controller?.setTool('hand')
+          break
+        case 'undo':
+          controller?.undo()
+          break
+        case 'redo':
+          controller?.redo()
+          break
+        case 'rotateCw':
+          if (!e.repeat) void state.rotateActiveSlide('cw')
+          break
+        case 'rotateCcw':
+          if (!e.repeat) void state.rotateActiveSlide('ccw')
+          break
+        case 'prevSlide':
+          void state.selectAdjacentSlide(-1)
+          break
+        case 'nextSlide':
+          void state.selectAdjacentSlide(1)
+          break
       }
     }
 

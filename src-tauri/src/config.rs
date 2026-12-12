@@ -1,5 +1,6 @@
 use crate::security;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -146,6 +147,7 @@ pub struct FramePinConfig {
     pub theme: String,
     pub sidebar_visible: bool,
     pub show_decorations: bool,
+    pub hotkeys: BTreeMap<String, String>,
 }
 
 impl Default for FramePinConfig {
@@ -164,6 +166,7 @@ impl Default for FramePinConfig {
             theme: "dark".to_string(),
             sidebar_visible: true,
             show_decorations: true,
+            hotkeys: BTreeMap::new(),
         }
     }
 }
@@ -404,6 +407,8 @@ mod tests {
             path: r"C:\FramePin\FramePin_data\projects\Scratchpad".to_string(),
             is_linked: false,
         });
+        cfg.hotkeys
+            .insert("brushLarger".to_string(), "F14".to_string());
 
         save_config(&data_dir, &cfg).unwrap();
         let loaded = load_config(&data_dir);

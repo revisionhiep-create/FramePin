@@ -23,6 +23,8 @@ import {
   normalizeBoxCoords,
   normalizePinCoords,
 } from '../lib/comments'
+import { registerCanvasController } from '../lib/canvasBridge'
+import { computeZoomAroundCenter, stepBrushSize } from '../lib/hotkeys'
 import { PinOverlay, type DraftBoxRect } from './PinOverlay'
 import { PinPopover, type PopoverSession } from './PinPopover'
 import type { ArtboardTheme, BaseImageAsset, CanvasViewport, PinComment, SlideEntry } from '../types'
@@ -122,6 +124,22 @@ function SlideCanvasInstance({
 
   const [draftBox, setDraftBox] = useState<DraftBoxRect | null>(null)
   const [popover, setPopover] = useState<PopoverSession | null>(null)
+  const [hudBadge, setHudBadge] = useState<string | null>(null)
+  const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const showHud = useCallback((label: string) => {
+    setHudBadge(label)
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current)
+    hudTimerRef.current = setTimeout(() => {
+      setHudBadge(null)
+    }, 900)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current)
+    }
+  }, [])
 
   const initialData = useMemo(() => {
     const built = buildRuntimeScene(
@@ -199,6 +217,90 @@ function SlideCanvasInstance({
       applyFitToFrame()
     }
   }, [applyFitToFrame, fitRequestCount])
+
+  // Expose imperative CanvasController for Photoshop / TourBox hotkeys
+  useEffect(() => {
+    const zoomByFactor = (factor: number) => {
+      const el = wrapperRef.current
+      if (!el || !apiRef.current) return
+      const rect = el.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const next = computeZoomAroundCenter(
+        lastViewportRef.current,
+        rect.width,
+        rect.height,
+        factor
+      )
+      applyViewport(next)
+      showHud(`Zoom ${Math.round(next.zoom * 100)}%`)
+    }
+
+    const triggerExcalidrawHistory = (kind: 'undo' | 'redo') => {
+      const root = wrapperRef.current
+      if (!root) return
+      const selector =
+        kind === 'undo'
+          ? '.undo-button-container button, button[aria-label="Undo"]'
+          : '.redo-button-container button, button[aria-label="Redo"]'
+      const btn = root.querySelector<HTMLButtonElement>(selector)
+      if (btn && !btn.disabled) {
+        btn.click()
+        showHud(kind === 'undo' ? 'Undo' : 'Redo')
+      }
+    }
+
+    registerCanvasController({
+      zoomIn: () => zoomByFactor(1.15),
+      zoomOut: () => zoomByFactor(1 / 1.15),
+      zoom100: () => {
+        const el = wrapperRef.current
+        if (!el || !apiRef.current) return
+        const rect = el.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return
+        applyViewport({
+          scrollX: (rect.width - slide.width) / 2,
+          scrollY: (rect.height - slide.height) / 2,
+          zoom: 1,
+        })
+        showHud('Zoom 100%')
+      },
+      fitFrame: () => {
+        applyFitToFrame()
+        showHud('Fit Frame')
+      },
+      stepBrushSize: (direction) => {
+        const api = apiRef.current
+        if (!api) return
+        const curWidth = api.getAppState?.()?.currentItemStrokeWidth ?? 2
+        const nextWidth = stepBrushSize(curWidth, direction)
+        api.updateScene({
+          appState: {
+            currentItemStrokeWidth: nextWidth,
+          },
+        })
+        showHud(`Brush: ${nextWidth}px`)
+      },
+      setTool: (tool) => {
+        const api = apiRef.current
+        if (!api) return
+        if (tool !== 'hand') {
+          lastNonHandToolRef.current = { type: tool }
+        }
+        api.setActiveTool({ type: tool })
+        const labelMap = {
+          freedraw: 'Tool: Brush',
+          eraser: 'Tool: Eraser',
+          selection: 'Tool: Select',
+          hand: 'Tool: Hand',
+        } as const
+        showHud(labelMap[tool])
+      },
+      undo: () => triggerExcalidrawHistory('undo'),
+      redo: () => triggerExcalidrawHistory('redo'),
+    })
+
+    return () => registerCanvasController(null)
+  }, [applyFitToFrame, applyViewport, showHud, slide.height, slide.width])
 
   // Focus viewport on a specific comment when "Go" is clicked
   const applyFocusRequest = useCallback(
@@ -691,6 +793,13 @@ function SlideCanvasInstance({
             slide.width,
             slide.height
           )}
+        </div>
+      )}
+
+      {/* Brief Hotkey / Dial HUD Feedback Pill */}
+      {hudBadge && (
+        <div className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-black/85 border border-white/15 text-xs font-mono font-semibold text-white shadow-lg">
+          {hudBadge}
         </div>
       )}
     </div>

@@ -147,6 +147,10 @@ export function normalizeSession(raw: Partial<ProjectSession> | null | undefined
           title: s.title || `${nextSlidePrefix(idx)}_slide`,
           file: s.file || `${slugifySlideTitle(s.title || `slide_${idx + 1}`)}.excalidraw`,
           baseImage: s.baseImage,
+          baseImageRotation:
+            s.baseImageRotation === 90 || s.baseImageRotation === 180 || s.baseImageRotation === 270
+              ? s.baseImageRotation
+              : (0 as const),
           width: Number(s.width) > 0 ? Number(s.width) : 1920,
           height: Number(s.height) > 0 ? Number(s.height) : 1080,
           note: typeof s.note === 'string' ? s.note : '',
